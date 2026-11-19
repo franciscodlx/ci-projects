@@ -9,7 +9,7 @@ on:
 
 jobs:
   validate:
-    uses: franciscodlx/ci-hub/.github/workflows/terraform.yml@v1
+    uses: franciscodlx/ci-projects/.github/workflows/terraform.yml@v1
     with:
       mode: validate
       binary: tofu
@@ -18,4 +18,7 @@ jobs:
       environments: '["prod"]'
 
   secrets:
-    uses: franciscodlx/ci-hub/.github/workflows/secret-scan.yml@v1
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: franciscodlx/ci-projects/.github/workflows/secret-scan.yml@v1

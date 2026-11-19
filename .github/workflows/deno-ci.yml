@@ -1,0 +1,42 @@
+# Reusable: CI de código Deno (p.ej. Supabase Edge Functions).
+name: deno-ci
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        type: string
+        default: 'supabase/functions'
+      deno-version:
+        type: string
+        default: '2.x'
+      commands:
+        description: Un comando por línea.
+        type: string
+        default: |
+          deno check --config deno.json */index.ts
+          deno lint --config deno.json
+          deno test --config deno.json --allow-env
+
+jobs:
+  deno:
+    name: Deno (${{ inputs.working-directory }})
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: ${{ inputs.deno-version }}
+      - name: Comandos
+        env:
+          COMMANDS: ${{ inputs.commands }}
+        run: |
+          while IFS= read -r cmd; do
+            [ -z "${cmd// }" ] && continue
+            echo "::group::$cmd"
+            bash -euo pipefail -c "$cmd"
+            echo "::endgroup::"
+          done <<< "$COMMANDS"

@@ -1,4 +1,4 @@
-# ci-hub (franciscodlx)
+# ci-projects (franciscodlx)
 
 CI/CD centralizado de los repos personales de **github.com/franciscodlx**. Los repos
 de app solo guardan *stubs* que llaman a los workflows reutilizables de aquí.
@@ -11,11 +11,15 @@ de app solo guardan *stubs* que llaman a los workflows reutilizables de aquí.
 | `node-ci.yml` | detecta npm/pnpm/yarn, instala, corre comandos |
 | `terraform.yml` | `validate` / `plan` / `apply` (soporta `binary: tofu`) |
 | `cloudflare-workers-deploy.yml` | build + deploy a Workers (OpenNext) |
-| `secret-scan.yml` | gitleaks sobre todo el historial |
+| `secret-scan.yml` | gitleaks v3 sobre todo el historial (versión fija) |
+| `deno-ci.yml` | check/lint/test de Deno (Supabase Edge Functions) |
+| `flutter-ci.yml` | format/analyze/test + build Android/iOS por ejemplo |
+| `rn-native-build.yml` | build nativo RN: Gradle (Android) y xcodebuild (iOS) por app |
+| `vozcadia-ci-cd.yml` | **específico**: checks + deploy SSH sobre Cloudflare Access de Vozcadia |
 | `hub-lint.yml` | actionlint de este repo |
 
 `laravel-ci`, `node-ci`, `terraform` y `secret-scan` son **idénticos** a los de
-`fcodvlpr/ci-hub`. Si cambias uno, cópialo al otro hub (ver ruta de mejora, etapa 4).
+`fcodvlpr/ci-projects`. Si cambias uno, cópialo al otro hub (ver ruta de mejora, etapa 4).
 
 ## Stubs por repo (`callers/`)
 
@@ -24,17 +28,27 @@ de app solo guardan *stubs* que llaman a los workflows reutilizables de aquí.
 | challenge_laravel_react | laravel/challenge_laravel | `ci.yml` | **nuevo**, allow-failure |
 | infra | infra/franciscodlx | `tofu.yml` | **nuevo**, solo validate (estado aún local) |
 | voicify-note | muse/voicify-note | `ci.yml` | migra 1:1 |
-| vozcadia | laravel/stackposts | `ci.yml` | **nuevo**: sintaxis PHP + Pint advisory |
+| imagify-studio | muse/imagify-studio | `ci.yml` | migra 1:1 |
+| lensify-vision | muse/lensify-vision | `ci.yml` | migra 1:1 (app + Edge Functions Deno) |
+| vozcadia | laravel/vozcadia/Install | `ci-cd.yml` | migra 1:1 (checks + deploy a producción) |
 | gravity | web/react/gravity | `ci.yml` | **nuevo**, allow-failure |
 | articles-management | web/react/articles-management | `ci.yml` | **nuevo**, allow-failure |
-| portafolio | web/react/portfolio | `ci.yml` | **nuevo**; deploy opcional con `CF_DEPLOY=true` |
+| portafolio | web/react/portfolio | `ci.yml` | **nuevo** (main + develop); deploy opcional con `CF_DEPLOY=true` |
+| fieldvision | apps/rn/fieldvision-build | `ci.yml` | **nuevo**, allow-failure (antes en fcodvlpr) |
+| lexia | apps/rn/lexia | `ci.yml` | **nuevo**, allow-failure (antes en GitLab) |
+| rn-social-login | apps/social-login/rn-social-login | `ci.yml` | migra 1:1 (checks + 9 apps Android/iOS) |
+| flutter_social_login | apps/social-login/flutter_social_login | `ci.yml` | migra 1:1 (checks + 9 ejemplos Android/iOS) |
+
+Fuera del hub: 7 repos remotos sin clon local ni CI y sin actividad desde 2020-2023
+(blog_protec, challenge_nexu, cpanel, facturacion, tesoreriastp, ticketsgasolinerasbp,
+wsgestopago).
 
 ## Puesta en marcha
 
 ```bash
 cd ~/Dev/ci/github-franciscodlx
-gh repo create franciscodlx/ci-hub --private --source . --push
-git tag v1 && git push origin v1
+# el repo ya existe y main ya está pusheado (2026-11-19); falta el tag
+git push origin main && git tag v1 && git push origin v1
 ```
 
 1. Settings → Actions → General → *Access* →

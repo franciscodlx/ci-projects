@@ -1,0 +1,114 @@
+# Reusable: CI de proyectos/monorepos Flutter.
+#   check   → pub get + comandos (format, analyze, tests…)
+#   android → flutter build apk --debug por cada ejemplo (matriz)
+#   ios     → flutter build ios --simulator por cada ejemplo (matriz, macOS)
+#
+# Ejemplos: arreglo JSON de nombres; la ruta sale de example-path con {0}.
+# Arreglo vacío '[]' = ese job no corre.
+name: flutter-ci
+
+on:
+  workflow_call:
+    inputs:
+      flutter-channel:
+        type: string
+        default: 'stable'
+      flutter-version:
+        description: Vacío = la última del canal.
+        type: string
+        default: ''
+      node-version:
+        description: Vacío = no instala Node (algunos tests usan servidores mock en Node).
+        type: string
+        default: ''
+      commands:
+        description: Un comando por línea, se corren tras `flutter pub get`.
+        type: string
+        default: |
+          dart format --set-exit-if-changed .
+          dart analyze --fatal-infos .
+          flutter test
+      examples:
+        type: string
+        default: '[]'
+      example-path:
+        type: string
+        default: 'packages/{0}/example'
+      build-android:
+        type: boolean
+        default: true
+      build-ios:
+        type: boolean
+        default: true
+      java-version:
+        type: string
+        default: '17'
+
+jobs:
+  check:
+    name: Format, analyze, test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ inputs.flutter-channel }}
+          flutter-version: ${{ inputs.flutter-version }}
+          cache: true
+      - if: inputs.node-version != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+      - run: flutter pub get
+      - name: Comandos
+        env:
+          COMMANDS: ${{ inputs.commands }}
+        run: |
+          while IFS= read -r cmd; do
+            [ -z "${cmd// }" ] && continue
+            echo "::group::$cmd"
+            bash -euo pipefail -c "$cmd"
+            echo "::endgroup::"
+          done <<< "$COMMANDS"
+
+  android:
+    name: ${{ matrix.example }} (Android)
+    if: inputs.build-android && inputs.examples != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        example: ${{ fromJSON(inputs.examples) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: ${{ inputs.java-version }}
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ inputs.flutter-channel }}
+          flutter-version: ${{ inputs.flutter-version }}
+          cache: true
+      - run: flutter pub get
+      - run: flutter build apk --debug
+        working-directory: ${{ format(inputs.example-path, matrix.example) }}
+
+  ios:
+    name: ${{ matrix.example }} (iOS)
+    if: inputs.build-ios && inputs.examples != '[]'
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        example: ${{ fromJSON(inputs.examples) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ inputs.flutter-channel }}
+          flutter-version: ${{ inputs.flutter-version }}
+          cache: true
+      - run: flutter pub get
+      - run: flutter build ios --simulator --debug
+        working-directory: ${{ format(inputs.example-path, matrix.example) }}

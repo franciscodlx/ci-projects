@@ -1,0 +1,23 @@
+# Stub — CI nuevo (RN en fieldvision/): allow-failure hasta verlo verde; luego quítalo.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    uses: franciscodlx/ci-projects/.github/workflows/node-ci.yml@v1
+    with:
+      working-directory: fieldvision
+      ignore-scripts: true
+      allow-failure: true
+      commands: |
+        npm run lint
+        npm run type-check
+        npm test -- --ci

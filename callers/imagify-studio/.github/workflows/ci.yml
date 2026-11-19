@@ -1,0 +1,21 @@
+# Stub — la lógica vive en franciscodlx/ci-projects.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    uses: franciscodlx/ci-projects/.github/workflows/node-ci.yml@v1
+    with:
+      node-version: '22.13'
+      commands: |
+        npm run typecheck
+        npm run lint
+        npm test -- --ci

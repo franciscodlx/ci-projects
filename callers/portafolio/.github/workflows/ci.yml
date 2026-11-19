@@ -5,7 +5,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
 
 concurrency:
@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   web:
-    uses: franciscodlx/ci-hub/.github/workflows/node-ci.yml@v1
+    uses: franciscodlx/ci-projects/.github/workflows/node-ci.yml@v1
     with:
       commands: |
         pnpm lint
@@ -23,7 +23,7 @@ jobs:
   deploy:
     needs: web
     if: vars.CF_DEPLOY == 'true' && github.event_name == 'push'
-    uses: franciscodlx/ci-hub/.github/workflows/cloudflare-workers-deploy.yml@v1
+    uses: franciscodlx/ci-projects/.github/workflows/cloudflare-workers-deploy.yml@v1
     secrets:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

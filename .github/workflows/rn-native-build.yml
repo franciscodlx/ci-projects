@@ -1,0 +1,114 @@
+# Reusable: builds nativos de apps React Native (Android Gradle / iOS xcodebuild).
+# Pensado para monorepos pnpm con varias apps de ejemplo, pero sirve para una sola app
+# (android-apps '["."]', ios-apps '[{"dir": ".", "app": "MiApp"}]').
+#
+#   android-apps: JSON ["dir", …]               → <apps-root>/<dir>/android: ./gradlew assembleDebug
+#   ios-apps:     JSON [{"dir","app"}, …]       → pod install (3 reintentos) + xcodebuild simulador
+# Arreglo vacío '[]' = esa plataforma no corre.
+name: rn-native-build
+
+on:
+  workflow_call:
+    inputs:
+      apps-root:
+        type: string
+        default: 'examples'
+      android-apps:
+        type: string
+        default: '[]'
+      ios-apps:
+        type: string
+        default: '[]'
+      node-version:
+        type: string
+        default: '22'
+      node-version-file:
+        type: string
+        default: ''
+      java-version:
+        type: string
+        default: '17'
+      android-archs:
+        type: string
+        default: 'arm64-v8a'
+      gradle-opts:
+        type: string
+        default: '-Dorg.gradle.jvmargs=-Xmx6g'
+      ios-prebuilt-core:
+        description: RCT_USE_RN_DEP / RCT_USE_PREBUILT_RNCORE (tarballs precompilados de RN).
+        type: boolean
+        default: true
+
+jobs:
+  android:
+    name: ${{ matrix.app }} (Android)
+    if: inputs.android-apps != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(inputs.android-apps) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version-file == '' && inputs.node-version || '' }}
+          node-version-file: ${{ inputs.node-version-file }}
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: ${{ inputs.java-version }}
+      - run: pnpm install --frozen-lockfile
+      - name: Build
+        working-directory: ${{ inputs.apps-root }}/${{ matrix.app }}/android
+        env:
+          GRADLE_OPTS: ${{ inputs.gradle-opts }}
+        run: ./gradlew assembleDebug --no-daemon --console=plain -PreactNativeArchitectures=${{ inputs.android-archs }}
+
+  ios:
+    name: ${{ matrix.app.dir }} (iOS)
+    if: inputs.ios-apps != '[]'
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(inputs.ios-apps) }}
+    env:
+      RCT_USE_RN_DEP: ${{ inputs.ios-prebuilt-core && '1' || '0' }}
+      RCT_USE_PREBUILT_RNCORE: ${{ inputs.ios-prebuilt-core && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version-file == '' && inputs.node-version || '' }}
+          node-version-file: ${{ inputs.node-version-file }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Tarballs precompilados de Hermes/RN (~30 MB c/u): varios jobs en paralelo
+      # sufren resets de conexión, así que se cachean y pod install se reintenta.
+      - uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/ReactNative
+          key: rn-prebuilt-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Pods
+        working-directory: ${{ inputs.apps-root }}/${{ matrix.app.dir }}
+        run: |
+          bundle install
+          for attempt in 1 2 3; do
+            bundle exec pod install --project-directory=ios && exit 0
+            echo "::warning::pod install falló (intento $attempt), reintentando"
+            sleep $((attempt * 15))
+          done
+          exit 1
+      - name: Build
+        working-directory: ${{ inputs.apps-root }}/${{ matrix.app.dir }}/ios
+        env:
+          APP: ${{ matrix.app.app }}
+        run: |
+          xcodebuild -workspace "$APP.xcworkspace" -scheme "$APP" \
+            -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build

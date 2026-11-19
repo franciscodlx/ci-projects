@@ -1,0 +1,28 @@
+# Stub — monorepo Flutter: checks + build de cada ejemplo en Android e iOS.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flutter:
+    uses: franciscodlx/ci-projects/.github/workflows/flutter-ci.yml@v1
+    with:
+      node-version: '22'   # tools/mock_entra y backends de ejemplo
+      commands: |
+        dart format --set-exit-if-changed .
+        dart analyze --fatal-infos .
+        for p in packages/*; do if [ -d "$p/test" ]; then (cd "$p" && flutter test); fi; done
+        for e in packages/*/example; do if [ -d "$e/test" ]; then (cd "$e" && flutter test); fi; done
+        for t in tools/*; do (cd "$t" && node --test); done
+      examples: >-
+        ["social_auth_core", "social_auth_linkedin", "social_auth_x",
+         "social_auth_mercadolibre", "social_auth_twitch", "social_auth_presets",
+         "social_auth_telegram", "social_auth_tiktok", "social_auth_entra_native"]

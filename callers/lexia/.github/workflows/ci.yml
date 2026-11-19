@@ -1,0 +1,28 @@
+# Stub — CI nuevo (Expo 54): allow-failure hasta verlo verde; luego quítalo.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    uses: franciscodlx/ci-projects/.github/workflows/node-ci.yml@v1
+    with:
+      ignore-scripts: true
+      allow-failure: true
+      commands: |
+        npm run lint
+        npm run typecheck
+        npm test -- --ci
+
+  secrets:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: franciscodlx/ci-projects/.github/workflows/secret-scan.yml@v1

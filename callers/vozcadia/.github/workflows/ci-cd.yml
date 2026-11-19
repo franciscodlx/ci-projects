@@ -1,0 +1,32 @@
+# Stub — la lógica vive en franciscodlx/ci-projects (vozcadia-ci-cd.yml).
+#   Pull request (o push a cualquier rama) → checks.
+#   Push / merge a main                    → checks + deploy a producción (SSH sobre Cloudflare Access).
+# Secrets y variables: los da de alta deploy/scripts/setup-ci.sh.
+name: CI/CD
+
+on:
+  pull_request:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  pull-requests: read # gitleaks-action lista los commits del PR por la API
+
+jobs:
+  ci-cd:
+    uses: franciscodlx/ci-projects/.github/workflows/vozcadia-ci-cd.yml@v1
+    with:
+      deploy-host: ${{ vars.DEPLOY_HOST }}
+      deploy-user: ${{ vars.DEPLOY_USER }}
+      site-domain: ${{ vars.SITE_DOMAIN }}
+    secrets:
+      CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+      CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}

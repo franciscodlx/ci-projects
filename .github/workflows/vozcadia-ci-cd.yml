@@ -1,0 +1,194 @@
+# Reusable ESPECÍFICO de Vozcadia (StackPosts) — migrado 1:1 del ci-cd.yml del repo
+# (guía: deploy/README.md §8 en el repo de Vozcadia).
+#   checks → composer, sintaxis PHP, Pint solo en archivos nuevos, Pest si existe,
+#            scripts de deploy (bash -n + shellcheck + compose config), gitleaks
+#   deploy → solo main (push/dispatch): rsync por SSH sobre Cloudflare Access + smoke test
+#
+# Las variables de repo (DEPLOY_HOST, DEPLOY_USER, SITE_DOMAIN) llegan como inputs y los
+# secrets explícitos desde el stub; deploy/scripts/setup-ci.sh sigue dándolos de alta.
+name: vozcadia-ci-cd
+
+on:
+  workflow_call:
+    inputs:
+      php-version:
+        type: string
+        default: '8.4'
+      php-extensions:
+        type: string
+        default: 'gd, zip, intl, bcmath, exif, pcntl, pdo_mysql, mysqli'
+      cloudflared-version:
+        description: Misma versión que deploy/docker-compose.yml.
+        type: string
+        default: '2026.10.0'
+      gitleaks-version:
+        type: string
+        default: '8.30.1'
+      deploy-host:
+        type: string
+        default: ''
+      deploy-user:
+        type: string
+        default: ''
+      site-domain:
+        type: string
+        default: ''
+    secrets:
+      CF_ACCESS_CLIENT_ID:
+        required: false
+      CF_ACCESS_CLIENT_SECRET:
+        required: false
+      DEPLOY_SSH_KEY:
+        required: false
+      DEPLOY_KNOWN_HOSTS:
+        required: false
+
+jobs:
+  checks:
+    name: Checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ inputs.php-version }}
+          extensions: ${{ inputs.php-extensions }}
+          tools: composer:v2
+          coverage: none
+
+      - name: Caché de Composer
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/composer/files
+          key: composer-${{ hashFiles('composer.lock') }}
+          restore-keys: composer-
+
+      - name: Composer (validar e instalar)
+        run: |
+          composer validate --no-check-publish --no-check-all
+          composer install --no-interaction --no-progress --prefer-dist --no-scripts
+
+      - name: Sintaxis PHP (todo el repo)
+        # Falla solo por errores de sintaxis; los "Deprecated" del código heredado no bloquean.
+        run: |
+          git ls-files -z '*.php' | xargs -0 -n 200 -P 4 php -d error_reporting=E_ALL -l > /dev/null
+
+      - name: Estilo (Pint) en archivos PHP nuevos
+        # El código heredado del vendedor no está "pint-clean": solo se exige en archivos añadidos.
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then base="$PR_BASE"; else base="$PUSH_BEFORE"; fi
+          if ! git cat-file -e "$base^{commit}" 2>/dev/null; then echo "Sin commit base (primer push): se omite."; exit 0; fi
+          files="$(git diff --name-only --diff-filter=A "$base" HEAD -- '*.php' | grep -v '\.blade\.php$' || true)"
+          if [ -z "$files" ]; then echo "No hay archivos PHP nuevos."; exit 0; fi
+          echo "$files" | xargs vendor/bin/pint --test
+
+      - name: Tests (Pest)
+        run: |
+          if [ -f phpunit.xml ] || [ -f phpunit.xml.dist ]; then vendor/bin/pest --colors=always; else echo "Aún no hay suite de tests (skill /pest-test)."; fi
+
+      - name: Scripts de despliegue
+        run: |
+          for f in deploy/bin/dc deploy/scripts/*.sh deploy/aws/*.sh; do bash -n "$f"; done
+          shellcheck -S error deploy/bin/dc deploy/scripts/*.sh deploy/aws/*.sh
+          SITE_DOMAIN=ci.example.com DB_PASSWORD=x DB_ROOT_PASSWORD=x \
+            docker compose -f deploy/docker-compose.yml --profile tunnel --profile workers config -q
+
+      - name: Secretos filtrados (gitleaks)
+        uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITLEAKS_VERSION: ${{ inputs.gitleaks-version }}
+
+  deploy:
+    name: Deploy a producción
+    needs: checks
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: deploy-production-${{ github.repository }}
+      cancel-in-progress: false
+    env:
+      # cloudflared los lee para autenticarse en Cloudflare Access con el service token
+      TUNNEL_SERVICE_TOKEN_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+      TUNNEL_SERVICE_TOKEN_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+      CLOUDFLARED_VERSION: ${{ inputs.cloudflared-version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # git restore-mtime necesita el historial
+
+      - name: Fechas de archivo = fecha de su último commit
+        # push.sh usa rsync --update: no pisa archivos MÁS NUEVOS en el servidor (módulos que el
+        # Marketplace auto-actualiza cada hora). Con la fecha del checkout lo pisaría todo.
+        run: |
+          sudo apt-get install -y -qq git-restore-mtime >/dev/null
+          git restore-mtime --quiet
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ inputs.php-version }}
+          extensions: ${{ inputs.php-extensions }}
+          tools: composer:v2
+          coverage: none
+
+      - name: Caché de Composer
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/composer/files
+          key: composer-${{ hashFiles('composer.lock') }}
+          restore-keys: composer-
+
+      - name: Dependencias de producción (vendor/ no está en git)
+        run: composer install --no-dev --optimize-autoloader --no-interaction --no-progress --prefer-dist --no-scripts
+
+      - name: Instalar cloudflared
+        run: |
+          curl -fsSL -o /tmp/cloudflared.deb \
+            "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64.deb"
+          sudo dpkg -i /tmp/cloudflared.deb
+
+      - name: Configurar SSH (vía Cloudflare Access)
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ inputs.deploy-host }}
+          DEPLOY_USER: ${{ inputs.deploy-user }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host production
+            HostName ${DEPLOY_HOST}
+            User ${DEPLOY_USER}
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            ProxyCommand cloudflared access ssh --hostname %h
+          EOF
+          ssh production 'echo "SSH OK: $(hostname)"'
+
+      - name: Subir código y aplicar update.sh
+        run: deploy/scripts/push.sh production
+
+      - name: Smoke test
+        env:
+          SITE_DOMAIN: ${{ inputs.site-domain }}
+        run: |
+          url="https://${SITE_DOMAIN}/"
+          for i in 1 2 3 4 5 6; do
+            code="$(curl -s -o /dev/null -w '%{http_code}' "$url" || true)"
+            echo "Intento $i: $url → $code"
+            case "$code" in 200|301|302) exit 0 ;; esac
+            sleep 10
+          done
+          exit 1

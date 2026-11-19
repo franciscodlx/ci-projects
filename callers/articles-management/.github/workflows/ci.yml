@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   web:
-    uses: franciscodlx/ci-hub/.github/workflows/node-ci.yml@v1
+    uses: franciscodlx/ci-projects/.github/workflows/node-ci.yml@v1
     with:
       allow-failure: true
       commands: |

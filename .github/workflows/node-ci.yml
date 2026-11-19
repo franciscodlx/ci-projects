@@ -14,6 +14,10 @@ on:
       node-version:
         type: string
         default: '22'
+      node-version-file:
+        description: p.ej. .nvmrc (relativo a working-directory). Si se pasa, gana sobre node-version.
+        type: string
+        default: ''
       package-manager:
         description: auto | npm | pnpm | yarn
         type: string
@@ -76,7 +80,8 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ inputs.node-version }}
+          node-version: ${{ inputs.node-version-file == '' && inputs.node-version || '' }}
+          node-version-file: ${{ inputs.node-version-file != '' && format('{0}/{1}', inputs.working-directory, inputs.node-version-file) || '' }}
           cache: ${{ steps.pm.outputs.pm != 'pnpm' && steps.pm.outputs.pm || '' }}
           cache-dependency-path: ${{ inputs.working-directory }}/${{ steps.pm.outputs.lock }}
 

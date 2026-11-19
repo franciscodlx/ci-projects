@@ -1,4 +1,4 @@
-# Stub — la lógica vive en franciscodlx/ci-hub.
+# Stub — la lógica vive en franciscodlx/ci-projects.
 name: CI
 
 on:
@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   check:
-    uses: franciscodlx/ci-hub/.github/workflows/node-ci.yml@v1
+    uses: franciscodlx/ci-projects/.github/workflows/node-ci.yml@v1
     with:
       node-version: '22.13'
       commands: |
