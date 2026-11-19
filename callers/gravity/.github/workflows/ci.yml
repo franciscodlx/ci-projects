@@ -1,0 +1,21 @@
+# Stub — Next 15. Tiene package-lock.json y yarn.lock: se usa npm (borra yarn.lock).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    uses: franciscodlx/ci-hub/.github/workflows/node-ci.yml@v1
+    with:
+      package-manager: npm
+      allow-failure: true
+      commands: |
+        npm run lint
+        npm run build

@@ -1,0 +1,209 @@
+# Reusable: Terraform / OpenTofu.
+#
+# mode:
+#   validate → fmt -check + init -backend=false + validate (no toca nube, sin credenciales)
+#   plan     → validate + init real + plan, y comenta el plan en el PR
+#   apply    → apply -auto-approve con GitHub Environment = nombre del env (pon approvals ahí)
+#
+# root: ruta del env con {0} como placeholder, p.ej. "terraform/envs/{0}".
+# Para un repo de un solo stack usa root "." y environments '["prod"]'.
+#
+# Variables de entorno: `env` (no secretas) y el secret `env-file` (secretas),
+# ambas como líneas KEY=VALUE; el texto {env} se reemplaza por el env de la matriz.
+name: terraform
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        type: string
+        default: 'plan'
+      binary:
+        description: terraform | tofu
+        type: string
+        default: 'terraform'
+      version:
+        type: string
+        default: '1.9.8'
+      root:
+        type: string
+        default: 'terraform/envs/{0}'
+      environments:
+        description: Arreglo JSON de envs.
+        type: string
+        default: '["dev"]'
+      fmt-path:
+        description: Ruta (desde la raíz del repo) para fmt -check -recursive. Vacío = omitir.
+        type: string
+        default: '.'
+      aws-region:
+        type: string
+        default: 'us-east-1'
+      env:
+        type: string
+        default: ''
+      comment-on-pr:
+        type: boolean
+        default: true
+    secrets:
+      aws-role-arn:
+        description: Si llega, se asume vía OIDC antes de init.
+        required: false
+      env-file:
+        required: false
+
+jobs:
+  check:
+    name: ${{ inputs.mode }} (${{ matrix.env }})
+    if: inputs.mode != 'apply'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: tf-${{ inputs.mode }}-${{ github.ref }}-${{ matrix.env }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        env: ${{ fromJSON(inputs.environments) }}
+    env:
+      TF: ${{ inputs.binary }}
+      ROLE_ARN: ${{ secrets.aws-role-arn }}
+      DIR: ${{ format(inputs.root, matrix.env) }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: inputs.binary == 'tofu'
+        uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: ${{ inputs.version }}
+          tofu_wrapper: false
+      - if: inputs.binary != 'tofu'
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ inputs.version }}
+          terraform_wrapper: false
+
+      - name: Cargar variables
+        env:
+          PUBLIC_ENV: ${{ inputs.env }}
+          SECRET_ENV: ${{ secrets.env-file }}
+          MATRIX_ENV: ${{ matrix.env }}
+        run: |
+          while IFS= read -r line; do
+            [ -z "${line// }" ] && continue
+            line="${line//\{env\}/$MATRIX_ENV}"
+            echo "::add-mask::${line#*=}"
+            echo "$line" >> "$GITHUB_ENV"
+          done <<< "$SECRET_ENV"
+          while IFS= read -r line; do
+            [ -z "${line// }" ] && continue
+            echo "${line//\{env\}/$MATRIX_ENV}" >> "$GITHUB_ENV"
+          done <<< "$PUBLIC_ENV"
+
+      - name: fmt
+        if: inputs.fmt-path != '' && strategy.job-index == 0
+        run: $TF fmt -check -recursive "${{ inputs.fmt-path }}"
+
+      - name: validate
+        working-directory: ${{ env.DIR }}
+        run: |
+          $TF init -backend=false -input=false
+          $TF validate
+
+      - name: AWS (OIDC)
+        if: inputs.mode == 'plan' && env.ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.ROLE_ARN }}
+          aws-region: ${{ inputs.aws-region }}
+          role-session-name: gha-tf-plan-${{ matrix.env }}
+
+      - name: plan
+        id: plan
+        if: inputs.mode == 'plan'
+        working-directory: ${{ env.DIR }}
+        continue-on-error: true
+        run: |
+          rm -rf .terraform/terraform.tfstate
+          $TF init -input=false -reconfigure
+          $TF plan -no-color -input=false -out=tfplan 2>&1 | tee "$RUNNER_TEMP/plan.txt"
+
+      - name: Comentar plan en el PR
+        if: inputs.mode == 'plan' && inputs.comment-on-pr && github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/github-script@v7
+        env:
+          OUTCOME: ${{ steps.plan.outcome }}
+          ENV_NAME: ${{ matrix.env }}
+        with:
+          script: |
+            const fs = require('fs');
+            let plan = '';
+            try { plan = fs.readFileSync(`${process.env.RUNNER_TEMP}/plan.txt`, 'utf8'); } catch {}
+            const MAX = 60000;
+            if (plan.length > MAX) plan = '…(recortado)\n' + plan.slice(-MAX);
+            const icon = process.env.OUTCOME === 'success' ? '✅' : '❌';
+            const body = `${icon} **plan (${process.env.ENV_NAME})** — ${process.env.OUTCOME}\n\n<details><summary>Ver plan</summary>\n\n\`\`\`\n${plan}\n\`\`\`\n</details>`;
+            await github.rest.issues.createComment({ ...context.repo, issue_number: context.issue.number, body });
+
+      - name: Falla si el plan falló
+        if: inputs.mode == 'plan' && steps.plan.outcome == 'failure'
+        run: exit 1
+
+  apply:
+    name: apply (${{ matrix.env }})
+    if: inputs.mode == 'apply'
+    runs-on: ubuntu-latest
+    environment: ${{ matrix.env }}
+    concurrency:
+      group: tf-apply-${{ github.repository }}-${{ matrix.env }}
+      cancel-in-progress: false   # NUNCA cancelar un apply en curso
+    strategy:
+      max-parallel: 1
+      matrix:
+        env: ${{ fromJSON(inputs.environments) }}
+    env:
+      TF: ${{ inputs.binary }}
+      ROLE_ARN: ${{ secrets.aws-role-arn }}
+      DIR: ${{ format(inputs.root, matrix.env) }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: inputs.binary == 'tofu'
+        uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: ${{ inputs.version }}
+          tofu_wrapper: false
+      - if: inputs.binary != 'tofu'
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ inputs.version }}
+          terraform_wrapper: false
+      - name: Cargar variables
+        env:
+          PUBLIC_ENV: ${{ inputs.env }}
+          SECRET_ENV: ${{ secrets.env-file }}
+          MATRIX_ENV: ${{ matrix.env }}
+        run: |
+          while IFS= read -r line; do
+            [ -z "${line// }" ] && continue
+            line="${line//\{env\}/$MATRIX_ENV}"
+            echo "::add-mask::${line#*=}"
+            echo "$line" >> "$GITHUB_ENV"
+          done <<< "$SECRET_ENV"
+          while IFS= read -r line; do
+            [ -z "${line// }" ] && continue
+            echo "${line//\{env\}/$MATRIX_ENV}" >> "$GITHUB_ENV"
+          done <<< "$PUBLIC_ENV"
+      - name: AWS (OIDC)
+        if: env.ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.ROLE_ARN }}
+          aws-region: ${{ inputs.aws-region }}
+          role-session-name: gha-tf-apply-${{ matrix.env }}
+      - name: apply
+        working-directory: ${{ env.DIR }}
+        run: |
+          $TF init -input=false
+          $TF apply -auto-approve -input=false
+      - name: outputs
+        working-directory: ${{ env.DIR }}
+        run: $TF output -json | jq 'with_entries(select(.value.sensitive | not))'

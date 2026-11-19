@@ -1,0 +1,21 @@
+# Stub — fmt + validate del dominio (OpenTofu + Cloudflare). Sin credenciales.
+# Para plan/apply en CI primero migra el estado a R2 (backend.tf.example).
+name: OpenTofu
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  validate:
+    uses: franciscodlx/ci-hub/.github/workflows/terraform.yml@v1
+    with:
+      mode: validate
+      binary: tofu
+      version: 1.13.9
+      root: '.'
+      environments: '["prod"]'
+
+  secrets:
+    uses: franciscodlx/ci-hub/.github/workflows/secret-scan.yml@v1

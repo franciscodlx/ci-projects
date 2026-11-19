@@ -1,0 +1,21 @@
+# Stub — Vite + Jest. Cypress queda para una segunda etapa.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    uses: franciscodlx/ci-hub/.github/workflows/node-ci.yml@v1
+    with:
+      allow-failure: true
+      commands: |
+        npm run lint
+        npm test -- --ci
+        npm run build

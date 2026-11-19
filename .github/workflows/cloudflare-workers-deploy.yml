@@ -1,0 +1,62 @@
+# Reusable: build + deploy de una app a Cloudflare Workers (Next vía OpenNext,
+# o cualquier proyecto con un script de deploy basado en wrangler).
+#   - pull_request → solo build (no publica)
+#   - push / dispatch → deploy
+name: cloudflare-workers-deploy
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        type: string
+        default: '.'
+      node-version:
+        type: string
+        default: '22'
+      build-command:
+        type: string
+        default: 'pnpm exec opennextjs-cloudflare build'
+      deploy-command:
+        type: string
+        default: 'pnpm exec opennextjs-cloudflare deploy'
+      environment:
+        type: string
+        default: 'production'
+      environment-url:
+        type: string
+        default: ''
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: true
+      CLOUDFLARE_ACCOUNT_ID:
+        required: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ github.event_name != 'pull_request' && inputs.environment || 'preview' }}
+      url: ${{ inputs.environment-url }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+      - name: Install
+        run: |
+          command -v corepack >/dev/null || npm i -g corepack
+          corepack enable
+          if   [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile
+          elif [ -f yarn.lock ];      then yarn install --frozen-lockfile
+          else npm ci; fi
+      - name: Build
+        run: ${{ inputs.build-command }}
+      - name: Deploy
+        if: github.event_name != 'pull_request'
+        run: ${{ inputs.deploy-command }}

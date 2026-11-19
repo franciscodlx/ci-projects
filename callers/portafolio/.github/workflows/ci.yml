@@ -1,0 +1,29 @@
+# Stub — Next 16 + OpenNext/Cloudflare.
+# El deploy solo corre si defines la variable de repo CF_DEPLOY=true y los secrets
+# CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID (si ya usas Workers Builds, déjalo apagado).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    uses: franciscodlx/ci-hub/.github/workflows/node-ci.yml@v1
+    with:
+      commands: |
+        pnpm lint
+        pnpm build
+
+  deploy:
+    needs: web
+    if: vars.CF_DEPLOY == 'true' && github.event_name == 'push'
+    uses: franciscodlx/ci-hub/.github/workflows/cloudflare-workers-deploy.yml@v1
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

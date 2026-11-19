@@ -1,0 +1,210 @@
+# Reusable: CI de proyectos PHP/Laravel/Lumen.
+#
+# Jobs:
+#   quality  → lint + análisis estático (bloqueantes) — solo si se pasan comandos
+#   advisory → comando no bloqueante (p.ej. php-cs-fixer en código legacy)
+#   test     → suite de tests en matriz de versiones PHP, con Postgres/Redis opcionales
+#
+# Servicios: si postgres-image / redis-image vienen vacíos, el servicio NO arranca
+# (comportamiento documentado de Actions para `image: ''`).
+name: laravel-ci
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        type: string
+        default: '.'
+      php-versions:
+        description: Arreglo JSON. La primera versión se usa para quality/advisory.
+        type: string
+        default: '["8.3"]'
+      php-extensions:
+        type: string
+        default: 'mbstring, bcmath, intl, pdo_sqlite, sqlite3'
+      tools:
+        type: string
+        default: 'composer:v2'
+      coverage:
+        description: none | pcov | xdebug
+        type: string
+        default: 'none'
+      composer-flags:
+        type: string
+        default: ''
+      quality-composer-flags:
+        description: Flags extra solo para quality (p.ej. ignorar extensiones runtime).
+        type: string
+        default: ''
+      validate-composer:
+        type: boolean
+        default: false
+      prepare-command:
+        description: Se corre antes de los tests (ya con test-env cargado).
+        type: string
+        default: 'cp -n .env.example .env || true'
+      test-command:
+        description: Vacío = no corre el job de tests.
+        type: string
+        default: 'php artisan test'
+      test-env:
+        description: Líneas KEY=VALUE exportadas al job de tests.
+        type: string
+        default: ''
+      lint-command:
+        type: string
+        default: ''
+      analyse-command:
+        type: string
+        default: ''
+      advisory-command:
+        type: string
+        default: ''
+      allow-failure:
+        description: true = el job de tests no bloquea (útil al estrenar CI en un repo).
+        type: boolean
+        default: false
+      postgres-image:
+        type: string
+        default: ''
+      postgres-db:
+        type: string
+        default: 'app_test'
+      postgres-user:
+        type: string
+        default: 'app'
+      postgres-password:
+        type: string
+        default: 'app'
+      redis-image:
+        type: string
+        default: ''
+      coverage-file:
+        description: Ruta (relativa a working-directory) que se sube como artifact `php-coverage`.
+        type: string
+        default: ''
+
+jobs:
+  quality:
+    name: Quality (lint + análisis)
+    if: inputs.lint-command != '' || inputs.analyse-command != ''
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ fromJSON(inputs.php-versions)[0] }}
+          extensions: ${{ inputs.php-extensions }}
+          tools: ${{ inputs.tools }}
+          coverage: none
+      - name: Composer cache dir
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: composer-${{ runner.os }}-${{ hashFiles(format('{0}/composer.lock', inputs.working-directory)) }}
+          restore-keys: composer-${{ runner.os }}-
+      - name: Composer install
+        run: composer install --prefer-dist --no-interaction --no-progress ${{ inputs.composer-flags }} ${{ inputs.quality-composer-flags }}
+      - name: Lint
+        if: inputs.lint-command != ''
+        run: ${{ inputs.lint-command }}
+      - name: Análisis estático
+        if: inputs.analyse-command != ''
+        run: ${{ inputs.analyse-command }}
+
+  advisory:
+    name: Advisory (no bloquea)
+    if: inputs.advisory-command != ''
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ fromJSON(inputs.php-versions)[0] }}
+          extensions: ${{ inputs.php-extensions }}
+          tools: ${{ inputs.tools }}
+          coverage: none
+      - name: Composer install
+        run: composer install --prefer-dist --no-interaction --no-progress ${{ inputs.composer-flags }} ${{ inputs.quality-composer-flags }}
+      - name: Advisory
+        run: ${{ inputs.advisory-command }}
+
+  test:
+    name: Tests (PHP ${{ matrix.php }})
+    if: inputs.test-command != ''
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ inputs.allow-failure }}
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ${{ fromJSON(inputs.php-versions) }}
+    services:
+      postgres:
+        image: ${{ inputs.postgres-image }}
+        env:
+          POSTGRES_DB: ${{ inputs.postgres-db }}
+          POSTGRES_USER: ${{ inputs.postgres-user }}
+          POSTGRES_PASSWORD: ${{ inputs.postgres-password }}
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: ${{ inputs.redis-image }}
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ inputs.php-extensions }}
+          tools: ${{ inputs.tools }}
+          coverage: ${{ inputs.coverage }}
+      - name: Validate composer.json
+        if: inputs.validate-composer
+        run: composer validate --no-check-publish
+      - name: Composer cache dir
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: composer-${{ runner.os }}-${{ matrix.php }}-${{ hashFiles(format('{0}/composer.lock', inputs.working-directory)) }}
+          restore-keys: composer-${{ runner.os }}-${{ matrix.php }}-
+      - name: Composer install
+        run: composer install --prefer-dist --no-interaction --no-progress ${{ inputs.composer-flags }}
+      - name: Exportar test-env
+        if: inputs.test-env != ''
+        env:
+          TEST_ENV: ${{ inputs.test-env }}
+        run: printf '%s\n' "$TEST_ENV" | sed '/^[[:space:]]*$/d' >> "$GITHUB_ENV"
+      - name: Preparar
+        if: inputs.prepare-command != ''
+        run: ${{ inputs.prepare-command }}
+      - name: Tests
+        run: ${{ inputs.test-command }}
+      - name: Subir cobertura
+        if: inputs.coverage-file != '' && matrix.php == fromJSON(inputs.php-versions)[0]
+        uses: actions/upload-artifact@v4
+        with:
+          name: php-coverage
+          path: ${{ inputs.working-directory }}/${{ inputs.coverage-file }}

@@ -1,0 +1,33 @@
+# Stub — la lógica vive en franciscodlx/ci-hub. Backend Laravel + Vite en backend/.
+# CI nuevo: allow-failure hasta verlo verde.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    uses: franciscodlx/ci-hub/.github/workflows/laravel-ci.yml@v1
+    with:
+      working-directory: backend
+      php-versions: '["8.2"]'
+      prepare-command: cp .env.example .env && php artisan key:generate
+      test-command: php artisan test
+      advisory-command: vendor/bin/pint --test
+      allow-failure: true
+
+  assets:
+    uses: franciscodlx/ci-hub/.github/workflows/node-ci.yml@v1
+    with:
+      working-directory: backend
+      allow-failure: true
+      commands: npm run build
+
+  secrets:
+    uses: franciscodlx/ci-hub/.github/workflows/secret-scan.yml@v1

@@ -1,0 +1,129 @@
+# Reusable: CI de proyectos JS/TS (React, Next, Vite, React Native/Expo).
+#
+# Detecta el package manager por lockfile (pnpm > npm > yarn), instala y corre
+# `commands` (una línea = un comando, se ejecuta tal cual en bash). La variable
+# $PM queda disponible por si quieres escribir comandos agnósticos: "$PM run lint".
+name: node-ci
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        type: string
+        default: '.'
+      node-version:
+        type: string
+        default: '22'
+      package-manager:
+        description: auto | npm | pnpm | yarn
+        type: string
+        default: 'auto'
+      pnpm-version:
+        description: Vacío = la que diga packageManager en package.json (corepack).
+        type: string
+        default: ''
+      ignore-scripts:
+        description: true en RN (evita postinstall pesados tipo bundle iOS).
+        type: boolean
+        default: false
+      commands:
+        description: Un comando por línea.
+        type: string
+        required: true
+      allow-failure:
+        type: boolean
+        default: false
+      coverage-file:
+        description: Ruta (relativa a working-directory) que se sube como artifact.
+        type: string
+        default: ''
+      coverage-artifact:
+        type: string
+        default: 'js-coverage'
+
+jobs:
+  node:
+    name: Node (${{ inputs.working-directory }})
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ inputs.allow-failure }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Detectar package manager
+        id: pm
+        env:
+          WANTED: ${{ inputs.package-manager }}
+        run: |
+          PM="$WANTED"
+          if [ "$PM" = auto ]; then
+            if   [ -f pnpm-lock.yaml ];    then PM=pnpm
+            elif [ -f package-lock.json ]; then PM=npm
+            elif [ -f yarn.lock ];         then PM=yarn
+            else PM=npm; fi
+          fi
+          case "$PM" in
+            pnpm) LOCK=pnpm-lock.yaml ;;
+            yarn) LOCK=yarn.lock ;;
+            *)    LOCK=package-lock.json ;;
+          esac
+          echo "pm=$PM"     >> "$GITHUB_OUTPUT"
+          echo "lock=$LOCK" >> "$GITHUB_OUTPUT"
+          echo "PM=$PM"     >> "$GITHUB_ENV"
+          echo "▸ package manager: $PM"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: ${{ steps.pm.outputs.pm != 'pnpm' && steps.pm.outputs.pm || '' }}
+          cache-dependency-path: ${{ inputs.working-directory }}/${{ steps.pm.outputs.lock }}
+
+      - name: pnpm (corepack)
+        if: steps.pm.outputs.pm == 'pnpm'
+        env:
+          PNPM_VERSION: ${{ inputs.pnpm-version }}
+        run: |
+          command -v corepack >/dev/null || npm i -g corepack
+          corepack enable
+          if [ -n "$PNPM_VERSION" ]; then corepack prepare "pnpm@$PNPM_VERSION" --activate; fi
+          echo "PNPM_STORE=$(pnpm store path --silent)" >> "$GITHUB_ENV"
+      - name: pnpm store cache
+        if: steps.pm.outputs.pm == 'pnpm'
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.PNPM_STORE }}
+          key: pnpm-${{ runner.os }}-${{ hashFiles(format('{0}/pnpm-lock.yaml', inputs.working-directory)) }}
+          restore-keys: pnpm-${{ runner.os }}-
+
+      - name: Install
+        env:
+          IGNORE_SCRIPTS: ${{ inputs.ignore-scripts }}
+        run: |
+          FLAGS=()
+          [ "$IGNORE_SCRIPTS" = true ] && FLAGS+=(--ignore-scripts)
+          case "$PM" in
+            pnpm) pnpm install --frozen-lockfile "${FLAGS[@]}" ;;
+            yarn) yarn install --frozen-lockfile "${FLAGS[@]}" ;;
+            *)    npm ci "${FLAGS[@]}" ;;
+          esac
+
+      - name: Comandos
+        env:
+          COMMANDS: ${{ inputs.commands }}
+        run: |
+          set -o pipefail
+          while IFS= read -r cmd; do
+            [ -z "${cmd// }" ] && continue
+            echo "::group::$cmd"
+            bash -euo pipefail -c "$cmd"
+            echo "::endgroup::"
+          done <<< "$COMMANDS"
+
+      - name: Subir cobertura
+        if: inputs.coverage-file != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.coverage-artifact }}
+          path: ${{ inputs.working-directory }}/${{ inputs.coverage-file }}
