@@ -12,6 +12,7 @@ de app solo guardan *stubs* que llaman a los workflows reutilizables de aquí.
 | `terraform.yml` | `validate` / `plan` / `apply` (soporta `binary: tofu`) |
 | `cloudflare-workers-deploy.yml` | build + deploy a Workers (OpenNext) |
 | `secret-scan.yml` | gitleaks v3 sobre todo el historial (versión fija) |
+| `rust-ci.yml` | toolchain fijado + comandos, cargo-deny, cargo-fuzz (nightly fijado) e imagen Docker con comandos propios |
 | `deno-ci.yml` | check/lint/test de Deno (Supabase Edge Functions) |
 | `flutter-ci.yml` | format/analyze/test + build Android/iOS por ejemplo |
 | `rn-native-build.yml` | build nativo RN: Gradle (Android) y xcodebuild (iOS) por app |
@@ -26,6 +27,7 @@ de app solo guardan *stubs* que llaman a los workflows reutilizables de aquí.
 | Repo | Local | Stubs | Estado |
 |---|---|---|---|
 | challenge_laravel_react | laravel/challenge_laravel | `ci.yml` | **nuevo**, allow-failure |
+| gestopago-api | laravel/gestopago-api | `ci.yml` | **nuevo**, allow-failure (Postgres + cobertura ≥90 %); reemplaza a wsgestopago |
 | infra | infra/franciscodlx | `tofu.yml` | **nuevo**, solo validate (estado aún local) |
 | voicify-note | muse/voicify-note | `ci.yml` | migra 1:1 |
 | imagify-studio | muse/imagify-studio | `ci.yml` | migra 1:1 |
@@ -38,6 +40,9 @@ de app solo guardan *stubs* que llaman a los workflows reutilizables de aquí.
 | lexia | apps/rn/lexia | `ci.yml` | **nuevo**, allow-failure (antes en GitLab) |
 | rn-social-login | apps/social-login/rn-social-login | `ci.yml` | migra 1:1 (checks + 9 apps Android/iOS) |
 | flutter_social_login | apps/social-login/flutter_social_login | `ci.yml` | migra 1:1 (checks + 9 ejemplos Android/iOS) |
+| agent-sandbox | ai/agent-sandbox | `ci.yml` | **nuevo**, allow-failure (Rust: calidad, cargo-deny, fuzz 60 s por PR y 30 min semanal, imagen endurecida + seccomp) |
+| arranca | hackathon/arranca | `ci.yml` | **nuevo**, allow-failure (pnpm check + cobertura, Playwright + axe en simulador, imagen Docker, gitleaks) |
+| prende | hackathon/prende | `ci.yml` | **nuevo**, allow-failure (pnpm check + cobertura + shellcheck, Playwright + axe en simulador, imagen endurecida con smoke, gitleaks) |
 
 Fuera del hub: 7 repos remotos sin clon local ni CI y sin actividad desde 2020-2023
 (blog_protec, challenge_nexu, cpanel, facturacion, tesoreriastp, ticketsgasolinerasbp,

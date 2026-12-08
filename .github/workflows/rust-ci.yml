@@ -1,0 +1,161 @@
+# Reusable: CI de proyectos Rust (workspace de Cargo).
+#
+# Jobs (cada uno se activa con su input):
+#   rust          toolchain fijado + `commands` (una línea = un comando: fmt, clippy, tests…).
+#   supply-chain  cargo-deny con el deny.toml del repo (avisos RustSec, licencias, orígenes).
+#   fuzz          cargo-fuzz (nightly fijado) sobre `fuzz-targets`; sube los fallos como artifact.
+#   image         construye la imagen Docker y corre `image-commands` (p. ej. pruebas del contenedor).
+#
+# El repo decide QUÉ se comprueba con sus scripts; aquí solo vive el CÓMO (toolchains, cachés).
+name: rust-ci
+
+on:
+  workflow_call:
+    inputs:
+      toolchain:
+        description: Canal de rustup (el de rust-toolchain.toml, p. ej. "1.100").
+        type: string
+        required: true
+      targets:
+        description: Targets extra separados por coma (p. ej. wasm32-wasip1).
+        type: string
+        default: ''
+      commands:
+        description: Un comando por línea, en la raíz del repo.
+        type: string
+        required: true
+      deny:
+        description: Correr cargo-deny (necesita deny.toml en la raíz).
+        type: boolean
+        default: true
+      fuzz-targets:
+        description: Objetivos de cargo-fuzz separados por espacio (vacío = sin job de fuzz).
+        type: string
+        default: ''
+      fuzz-dir:
+        type: string
+        default: 'fuzz'
+      fuzz-seconds:
+        description: Segundos por objetivo.
+        type: number
+        default: 60
+      fuzz-nightly:
+        description: Nightly fijado para cargo-fuzz (reproducible).
+        type: string
+        default: 'nightly-2026-12-01'
+      cargo-fuzz-version:
+        type: string
+        default: '0.13.1'
+      image-commands:
+        description: Si no está vacío, job `image` con Docker + estos comandos (uno por línea).
+        type: string
+        default: ''
+      allow-failure:
+        type: boolean
+        default: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust (${{ inputs.toolchain }})
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ inputs.allow-failure }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ inputs.toolchain }}
+          components: rustfmt, clippy
+          targets: ${{ inputs.targets }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Comandos
+        env:
+          COMMANDS: ${{ inputs.commands }}
+        run: |
+          while IFS= read -r cmd; do
+            [ -z "${cmd// }" ] && continue
+            echo "::group::$cmd"
+            bash -euo pipefail -c "$cmd"
+            echo "::endgroup::"
+          done <<< "$COMMANDS"
+
+  supply-chain:
+    name: Cadena de suministro (cargo-deny)
+    if: inputs.deny
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ inputs.allow-failure }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          rust-version: ${{ inputs.toolchain }}
+          command: check
+          arguments: --locked
+
+  fuzz:
+    name: Fuzz (${{ inputs.fuzz-targets }})
+    if: inputs.fuzz-targets != ''
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ inputs.allow-failure }}
+    env:
+      # Gana sobre el rust-toolchain.toml del repo dentro del directorio de fuzz.
+      RUSTUP_TOOLCHAIN: ${{ inputs.fuzz-nightly }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ inputs.fuzz-nightly }}
+      # cargo-fuzz se compila con el estable: sus dependencias fijadas no siempre compilan en nightly.
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.fuzz-dir }}
+      - name: cargo-fuzz
+        env:
+          VERSION: ${{ inputs.cargo-fuzz-version }}
+        run: RUSTUP_TOOLCHAIN=stable cargo install cargo-fuzz --version "$VERSION" --locked
+      - name: Fuzzing
+        working-directory: ${{ inputs.fuzz-dir }}
+        env:
+          TARGETS: ${{ inputs.fuzz-targets }}
+          SECONDS_PER_TARGET: ${{ inputs.fuzz-seconds }}
+        run: |
+          for target in $TARGETS; do
+            echo "::group::fuzz $target (${SECONDS_PER_TARGET}s)"
+            dict=()
+            [ -f "$target.dict" ] && dict=("-dict=$target.dict")
+            cargo fuzz run "$target" -- -max_total_time="$SECONDS_PER_TARGET" -max_len=256 "${dict[@]}"
+            echo "::endgroup::"
+          done
+      - name: Subir entradas que fallan
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: ${{ inputs.fuzz-dir }}/artifacts
+
+  image:
+    name: Imagen
+    if: inputs.image-commands != ''
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ inputs.allow-failure }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ inputs.toolchain }}
+          targets: ${{ inputs.targets }}
+      - uses: Swatinem/rust-cache@v2
+      - uses: docker/setup-buildx-action@v3
+      - name: Comandos
+        env:
+          COMMANDS: ${{ inputs.image-commands }}
+        run: |
+          while IFS= read -r cmd; do
+            [ -z "${cmd// }" ] && continue
+            echo "::group::$cmd"
+            bash -euo pipefail -c "$cmd"
+            echo "::endgroup::"
+          done <<< "$COMMANDS"

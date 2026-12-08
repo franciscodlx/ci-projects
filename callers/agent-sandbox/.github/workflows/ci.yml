@@ -1,0 +1,40 @@
+# Stub — agent-sandbox (Rust/Wasmtime): calidad, cadena de suministro, fuzzing de la política
+# e imagen endurecida (ADR 0012). La lógica vive en franciscodlx/ci-projects.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Fuzzing largo semanal (lunes 06:00 UTC); en PR y push, 60 s por objetivo.
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    uses: franciscodlx/ci-projects/.github/workflows/rust-ci.yml@v1
+    with:
+      # Convención del hub: un CI nuevo empieza sin bloquear; quítalo tras una semana en verde.
+      allow-failure: true
+      toolchain: '1.100'
+      targets: wasm32-wasip1
+      commands: |
+        cargo fmt --all -- --check
+        cargo clippy --workspace --all-targets --locked -- -D warnings
+        cargo test --workspace --locked
+        scripts/fetch-runtimes.sh
+        cargo run -q -p sandbox-server --locked -- check-config --config config/sandbox.example.toml
+        scripts/check-ops.sh
+      fuzz-targets: authorize paths
+      fuzz-seconds: ${{ github.event_name == 'schedule' && 1800 || 60 }}
+      image-commands: |
+        scripts/build-guests.sh
+        scripts/check-container.sh
+        docker compose build
+        scripts/seccomp-trace.sh scripts/demo-mcp.sh scripts/demo-background.sh

@@ -1,0 +1,48 @@
+# Stub — arranca (Hackatón México 2026, CoDi + Pey). La lógica vive en franciscodlx/ci-projects.
+# Calidad (tipos, lint con fronteras de capas, prettier, 75 pruebas), E2E con Playwright + axe
+# en modo simulador (sin dinero real ni secretos), imagen Docker y escaneo de secretos.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  calidad:
+    uses: franciscodlx/ci-projects/.github/workflows/node-ci.yml@v1
+    with:
+      # Convención del hub: un CI nuevo empieza sin bloquear; quítalo tras una semana en verde.
+      allow-failure: true
+      node-version-file: .nvmrc
+      commands: |
+        pnpm check
+        pnpm --filter @arranca/api test:coverage
+      coverage-file: apps/api/coverage
+      coverage-artifact: arranca-coverage
+
+  e2e:
+    uses: franciscodlx/ci-projects/.github/workflows/node-ci.yml@v1
+    with:
+      allow-failure: true
+      node-version-file: .nvmrc
+      commands: |
+        pnpm exec playwright install --with-deps chromium
+        CI=true pnpm e2e
+
+  imagen:
+    uses: franciscodlx/ci-projects/.github/workflows/node-ci.yml@v1
+    with:
+      allow-failure: true
+      commands: |
+        docker build -t arranca:ci .
+
+  secretos:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: franciscodlx/ci-projects/.github/workflows/secret-scan.yml@v1
