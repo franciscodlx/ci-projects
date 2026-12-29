@@ -43,6 +43,11 @@ de app solo guardan *stubs* que llaman a los workflows reutilizables de aquí.
 | agent-sandbox | ai/agent-sandbox | `ci.yml` | **nuevo**, allow-failure (Rust: calidad, cargo-deny, fuzz 60 s por PR y 30 min semanal, imagen endurecida + seccomp) |
 | arranca | hackathon/arranca | `ci.yml` | **nuevo**, allow-failure (pnpm check + cobertura, Playwright + axe en simulador, imagen Docker, gitleaks) |
 | prende | hackathon/prende | `ci.yml` | **nuevo**, allow-failure (pnpm check + cobertura + shellcheck, Playwright + axe en simulador, imagen endurecida con smoke, gitleaks) |
+| telon | hackathon/telon | `ci.yml` | **nuevo**, allow-failure (Laravel: Pint + PHPStan 8 + Pest con gate de evals; web: tsc + Vitest; Playwright + axe con Reverb en simulador; imagen FrankenPHP; gitleaks) |
+| cuadra | hackathon/cuadra | `ci.yml` | **nuevo**, allow-failure (Laravel: Pint + PHPStan 8 + Pest con gate de evals del agente; web: tsc + Vitest; Playwright + axe con Reverb en simulador; imagen FrankenPHP + preflight que rechaza live sin llaves; gitleaks) |
+| mandado | hackathon/mandado | `ci.yml` | **nuevo**, allow-failure (pnpm check con gate de evals del agente + cobertura + shellcheck, Playwright + axe en simulador con micrófono falso, imagen endurecida con smoke y nota de voz, gitleaks) |
+| voice-agent | ai/voice-agent | `ci.yml` | **nuevo**, allow-failure (pnpm check de servidor, web, paquetes y app RN + cobertura; imagen con smoke: rechazo sin config segura, robot WebRTC por UDP y solo por TURN, drenado; gitleaks) |
+| hablo | hackathon/hablo | `ci.yml` | **nuevo**, allow-failure (pnpm check + cobertura + shellcheck, Playwright + axe en la red telefónica simulada con el cerebro de reglas, imagen endurecida con negativas de producción + misión completa + drenado, gitleaks) |
 
 Fuera del hub: 7 repos remotos sin clon local ni CI y sin actividad desde 2020-2023
 (blog_protec, challenge_nexu, cpanel, facturacion, tesoreriastp, ticketsgasolinerasbp,
@@ -56,8 +61,9 @@ cd ~/Dev/ci/github-franciscodlx
 git push origin main && git tag v1 && git push origin v1
 ```
 
-1. Settings → Actions → General → *Access* →
-   "Accessible from repositories owned by the user **franciscodlx**".
+1. El hub debe ser **público**: casi todos los repos que lo usan son públicos y GitHub no deja que
+   un repo público llame a un reusable de un repo privado (falla con «workflow was not found»,
+   aunque *Access* esté habilitado). Aquí no va ningún secreto ni dato de servidores.
 2. `scripts/install-callers.sh <repo> <ruta> [--apply]` en cada repo.
 3. Secrets/variables viven en cada repo.
 

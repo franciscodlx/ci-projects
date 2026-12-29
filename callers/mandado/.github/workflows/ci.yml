@@ -1,0 +1,52 @@
+# Stub — mandado (Hackatón México 2026, caso 02 «Pedidos por WhatsApp»). La lógica vive en
+# franciscodlx/ci-projects. Calidad (tipos, lint con fronteras de capas, prettier, pruebas de API y
+# web, incluida la compuerta de evaluaciones del agente con reglas y muestras simuladas: sin tokens),
+# E2E con Playwright + axe en modo simulador (sin dinero real, sin Meta ni Muse), la imagen Docker
+# probada tal como se despliega (endurecida + smoke + nota de voz) y escaneo de secretos.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  calidad:
+    uses: franciscodlx/ci-projects/.github/workflows/node-ci.yml@v1
+    with:
+      # Convención del hub: un CI nuevo empieza sin bloquear; quítalo tras una semana en verde.
+      allow-failure: true
+      node-version-file: .nvmrc
+      commands: |
+        pnpm check
+        pnpm --filter @mandado/api test:coverage
+        shellcheck deploy/*.sh
+      coverage-file: apps/api/coverage
+      coverage-artifact: mandado-coverage
+
+  e2e:
+    uses: franciscodlx/ci-projects/.github/workflows/node-ci.yml@v1
+    with:
+      allow-failure: true
+      node-version-file: .nvmrc
+      commands: |
+        pnpm exec playwright install --with-deps chromium
+        CI=true pnpm e2e
+
+  imagen:
+    uses: franciscodlx/ci-projects/.github/workflows/node-ci.yml@v1
+    with:
+      allow-failure: true
+      node-version-file: .nvmrc
+      commands: |
+        pnpm container:smoke
+
+  secretos:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: franciscodlx/ci-projects/.github/workflows/secret-scan.yml@v1

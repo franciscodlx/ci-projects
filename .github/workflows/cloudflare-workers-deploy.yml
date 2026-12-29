@@ -50,9 +50,11 @@ jobs:
           node-version: ${{ inputs.node-version }}
       - name: Install
         run: |
-          command -v corepack >/dev/null || npm i -g corepack
-          corepack enable
-          if   [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile
+          # Sin corepack: ver node-ci.yml.
+          if   [ -f pnpm-lock.yaml ]; then
+            V="$(node -p "(/^pnpm@([^+]+)/.exec(require('./package.json').packageManager) || [])[1] || 'latest'")"
+            npm install -g "pnpm@$V"
+            pnpm install --frozen-lockfile
           elif [ -f yarn.lock ];      then yarn install --frozen-lockfile
           else npm ci; fi
       - name: Build

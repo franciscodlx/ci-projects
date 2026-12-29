@@ -1,0 +1,43 @@
+# Stub — voice-agent (agente de voz en tiempo real). La lógica vive en franciscodlx/ci-projects.
+# Calidad de todo el monorepo (servidor, web, paquetes compartidos y la app React Native: tipos,
+# lint con fronteras de capas, prettier, pruebas) + cobertura del servidor; la imagen Docker
+# probada tal como se despliega (rechazo sin configuración segura, robot WebRTC por UDP y solo por
+# TURN, apagado con drenado), sin claves de proveedores; y escaneo de secretos.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  calidad:
+    uses: franciscodlx/ci-projects/.github/workflows/node-ci.yml@v1
+    with:
+      # Convención del hub: un CI nuevo empieza sin bloquear; quítalo tras una semana en verde.
+      allow-failure: true
+      node-version-file: .nvmrc
+      commands: |
+        npm --prefix apps/mobile ci --ignore-scripts
+        pnpm check
+        pnpm --filter @voice-agent/server test:coverage
+      coverage-file: apps/server/coverage
+      coverage-artifact: voice-agent-coverage
+
+  imagen:
+    uses: franciscodlx/ci-projects/.github/workflows/node-ci.yml@v1
+    with:
+      allow-failure: true
+      node-version-file: .nvmrc
+      commands: |
+        pnpm container:smoke
+
+  secretos:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: franciscodlx/ci-projects/.github/workflows/secret-scan.yml@v1
